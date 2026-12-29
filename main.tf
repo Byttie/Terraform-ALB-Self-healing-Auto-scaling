@@ -31,13 +31,10 @@ data "aws_ami" "ubuntu" {
 }
 
 # -----------------------------------------------------------------------------
-# 3-Tier Networking - VPC, Public, Private App, and Private DB Subnets
+# Networking - VPC, Public and Private App Subnets
 # -----------------------------------------------------------------------------
 resource "aws_vpc" "Geralt" {
   cidr_block           = "192.168.0.0/16"
-  enable_dns_support   = true
-  enable_dns_hostnames = true
-
   tags = {
     Name = "Geralt-VPC"
   }
@@ -48,7 +45,6 @@ resource "aws_subnet" "public_a" {
   vpc_id                  = aws_vpc.Geralt.id
   cidr_block              = "192.168.1.0/24"
   availability_zone       = "us-east-1a"
-  map_public_ip_on_launch = true
   tags = { Name = "public-subnet-1a" }
 }
 
@@ -56,7 +52,6 @@ resource "aws_subnet" "public_b" {
   vpc_id                  = aws_vpc.Geralt.id
   cidr_block              = "192.168.2.0/24"
   availability_zone       = "us-east-1b"
-  map_public_ip_on_launch = true
   tags = { Name = "public-subnet-1b" }
 }
 
@@ -65,7 +60,6 @@ resource "aws_subnet" "private_app_a" {
   vpc_id                  = aws_vpc.Geralt.id
   cidr_block              = "192.168.3.0/24"
   availability_zone       = "us-east-1a"
-  map_public_ip_on_launch = false
   tags = { Name = "private-app-subnet-1a" }
 }
 
@@ -73,25 +67,7 @@ resource "aws_subnet" "private_app_b" {
   vpc_id                  = aws_vpc.Geralt.id
   cidr_block              = "192.168.4.0/24"
   availability_zone       = "us-east-1b"
-  map_public_ip_on_launch = false
   tags = { Name = "private-app-subnet-1b" }
-}
-
-# 3. Private Subnets (Database Layer)
-resource "aws_subnet" "private_db_a" {
-  vpc_id                  = aws_vpc.Geralt.id
-  cidr_block              = "192.168.5.0/24"
-  availability_zone       = "us-east-1a"
-  map_public_ip_on_launch = false
-  tags = { Name = "private-db-subnet-1a" }
-}
-
-resource "aws_subnet" "private_db_b" {
-  vpc_id                  = aws_vpc.Geralt.id
-  cidr_block              = "192.168.6.0/24"
-  availability_zone       = "us-east-1b"
-  map_public_ip_on_launch = false
-  tags = { Name = "private-db-subnet-1b" }
 }
 
 # Internet Gateway for Public Subnets
@@ -118,15 +94,15 @@ resource "aws_route_table" "public-rt" {
   tags = { Name = "public-route-table" }
 }
 
+resource "aws_route_table" "private-rt" {
+  vpc_id = aws_vpc.Geralt.id
+  tags = { Name = "private-route-table" }
+}
+
 resource "aws_route" "default-route" {
   route_table_id         = aws_route_table.public-rt.id
   destination_cidr_block = "0.0.0.0/0"
   gateway_id             = aws_internet_gateway.internet-access.id
-}
-
-resource "aws_route_table" "private-rt" {
-  vpc_id = aws_vpc.Geralt.id
-  tags = { Name = "private-route-table" }
 }
 
 resource "aws_route" "nat-route" {
@@ -192,14 +168,6 @@ resource "aws_security_group" "backend_sg" {
     security_groups = [aws_security_group.alb_sg.id]
   }
 
-  ingress {
-    description = "SSH for debugging"
-    from_port   = 22
-    to_port     = 22
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"] 
-  }
-
   egress {
     from_port   = 0
     to_port     = 0
@@ -209,28 +177,12 @@ resource "aws_security_group" "backend_sg" {
   tags = { Name = "backend-sg" }
 }
 
-resource "aws_security_group" "db_sg" {
-  name        = "db-sg"
-  description = "Security group for database instances"
-  vpc_id      = aws_vpc.Geralt.id
-
-  ingress {
-    description     = "MySQL/PostgreSQL from Backend"
-    from_port       = 3306 
-    to_port         = 3306
-    protocol        = "tcp"
-    security_groups = [aws_security_group.backend_sg.id]
-  }
-
-  tags = { Name = "db-sg" }
-}
-
 # -----------------------------------------------------------------------------
 # Key pair
 # -----------------------------------------------------------------------------
 resource "aws_key_pair" "public-key" {
   key_name   = "id_rsa"
-  public_key = file("C:/Users/User/.ssh/id_rsa.pub")
+  public_key = file("C:/Users/User/.ssh/Geralt.pub")
 }
 
 # -----------------------------------------------------------------------------
@@ -239,7 +191,7 @@ resource "aws_key_pair" "public-key" {
 resource "aws_launch_template" "backend_lt" {
   name_prefix   = "backend-lt-"
   image_id      = data.aws_ami.ubuntu.id
-  instance_type = "t2.micro"
+  instance_type = "t3.micro"
   key_name      = aws_key_pair.public-key.key_name
 
   vpc_security_group_ids = [aws_security_group.backend_sg.id]
@@ -310,11 +262,13 @@ resource "aws_autoscaling_group" "backend_asg" {
     version = "$Latest"
   }
 
-  tag {
-    key                 = "Name"
-    value               = "backend-asg-instance"
-    propagate_at_launch = true
-  }
+  # Wait for internet access (NAT) and the ALB listener before launching servers
+  depends_on = [
+    aws_route.nat-route,
+    aws_route_table_association.private-rt-assoc-a,
+    aws_route_table_association.private-rt-assoc-b,
+    aws_lb_listener.backend_listener
+  ]
 }
 
 resource "aws_autoscaling_policy" "cpu_target_tracking" {

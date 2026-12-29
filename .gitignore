@@ -1,0 +1,30 @@
+# Provider plugins and modules downloaded by terraform init
+.terraform/
+
+# State files (can contain secrets in plain text)
+*.tfstate
+*.tfstate.*
+
+# Saved plans (can contain secrets)
+*.tfplan
+tfplan
+
+# Variable values (often contain secrets)
+*.tfvars
+*.tfvars.json
+
+# Crash logs
+crash.log
+crash.*.log
+
+# Local overrides and CLI config
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Private keys
+*.pem
+*.key

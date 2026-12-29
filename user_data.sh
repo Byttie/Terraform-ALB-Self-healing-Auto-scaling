@@ -4,18 +4,7 @@ set -e
 # --- System Update & Base packages -------------------------------------
 # Run apt update to ensure packages are current before installation
 apt-get update -y
-apt-get install -y nginx stress python3 python3-pip python3-flask ruby wget curl
-
-# --- CodeDeploy agent ----------------------------------------------------
-REGION=$(curl -s -H "X-aws-ec2-metadata-token: $(curl -s -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")" http://169.254.169.254/latest/meta-data/placement/region)
-
-cd /home/ubuntu
-wget https://aws-codedeploy-${REGION}.s3.${REGION}.amazonaws.com/latest/install
-chmod +x ./install
-./install auto
-
-systemctl enable codedeploy-agent
-systemctl start codedeploy-agent
+apt-get install -y nginx stress python3 python3-pip python3-flask curl
 
 # --- Deploy simple Flask App for /health check & CPU Stress Test -------
 mkdir -p /opt/backend-app
@@ -32,7 +21,7 @@ def health():
 
 @app.route('/')
 def home():
-    return "3-Tier Backend Application Running on Ubuntu!"
+    return "Auto-Scaling Backend Running on Ubuntu!"
 
 @app.route('/stress')
 def stress():
@@ -58,8 +47,6 @@ chmod +x /home/ubuntu/load_test.sh
 chown ubuntu:ubuntu /home/ubuntu/load_test.sh
 
 # --- nginx: reverse proxy ----------------------------------------------
-INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $(curl -s -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")" http://169.254.169.254/latest/meta-data/instance-id)
-
 cat > /etc/nginx/sites-available/backend <<EOF
 server {
     listen 80 default_server;
@@ -70,17 +57,11 @@ server {
         proxy_set_header Host \$host;
         proxy_connect_timeout 2s;
         proxy_read_timeout 2s;
-        error_page 502 504 = @health_fallback;
     }
     
     location /stress {
         proxy_pass http://127.0.0.1:5000/stress;
         proxy_set_header Host \$host;
-    }
-
-    location @health_fallback {
-        default_type text/plain;
-        return 200 "starting up (instance ${INSTANCE_ID})";
     }
 
     location / {
